@@ -1,7 +1,7 @@
 import os
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import ImplicitActuatorCfg
+from isaaclab.actuators import DelayedPDActuatorCfg, ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 
 G1_USD_PATH = os.path.join(os.path.dirname(__file__), "data", "G1", "g1.usd")
@@ -172,4 +172,39 @@ G1_CFG = ArticulationCfg(
             },
         ),
     },
+)
+
+
+def _to_delayed_pd(
+    act: ImplicitActuatorCfg,
+    min_delay: int = 0,
+    max_delay: int = 8,
+    stiffness_override=None,
+) -> DelayedPDActuatorCfg:
+    """Convert an ImplicitActuatorCfg into a DelayedPDActuatorCfg (at dt=0.005 s, 0..8 steps = 0..40 ms)."""
+    return DelayedPDActuatorCfg(
+        joint_names_expr=act.joint_names_expr,
+        effort_limit_sim=act.effort_limit_sim,
+        velocity_limit_sim=act.velocity_limit_sim,
+        stiffness=act.stiffness if stiffness_override is None else stiffness_override,
+        damping=act.damping,
+        armature=act.armature,
+        min_delay=min_delay,
+        max_delay=max_delay,
+    )
+
+
+# Real-robot G1 EDU sim2real config:
+# - 0..40 ms random actuator latency (min_delay=0, max_delay=8 @ dt=5 ms)
+# - waist_roll/pitch nominal stiffness raised 1.5x (2.0 -> 3.0 * STIFFNESS_5020), damping unchanged
+G1_REAL_DEPLOY_CFG = G1_CFG.replace(
+    actuators={
+        k: _to_delayed_pd(
+            v,
+            min_delay=0,
+            max_delay=8,
+            stiffness_override=(3.0 * STIFFNESS_5020 if k == "waist" else None),
+        )
+        for k, v in G1_CFG.actuators.items()
+    }
 )

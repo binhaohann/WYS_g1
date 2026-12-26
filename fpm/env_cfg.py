@@ -13,7 +13,7 @@ from isaaclab.utils.noise import AdditiveUniformNoiseCfg as Unoise
 from isaaclab_tasks.manager_based.locomotion.velocity.velocity_env_cfg import LocomotionVelocityRoughEnvCfg
 
 from . import mdp
-from .assets import G1_CFG
+from .assets import G1_CFG, G1_REAL_DEPLOY_CFG
 from .terrains import (
     CORRIDOR_TERRAIN_NAMES,
     CORRIDOR_TERRAINS_CFG,
@@ -441,4 +441,80 @@ class FpmCorridorValidationEnvCfg(FpmEnvCfg_PLAY):
 
         self.terminations.reached_goal = DoneTerm(
             func=mdp.displacement_from_origin, params={"distance": self.goal_distance}
+        )
+
+
+@configclass
+class FpmG1RealDeployEnvCfg(FpmEnvCfg):
+    """Sim2Real-hardened training config for physical Unitree G1 EDU (29-DoF + Dex3-1 + Mid-360).
+
+    Directly addresses the real-hardware failure modes diagnosed on G1:
+      1. 0..40 ms random actuator latency (DelayedPDActuatorCfg min_delay=0, max_delay=8 @ dt=5 ms)
+      2. Waist roll/pitch nominal kp raised 1.5x (3.0 * STIFFNESS_5020, damping unchanged)
+      3. Wider PD gain DR (0.80..1.20 on all joints) + realistic positive dry joint friction (0.0..0.06)
+      4. Dex3-1 dexterous hand wrist payload (+0.45..0.90 kg/hand) & head Mid-360/PC2 torso payload (+0.5..1.5 kg)
+      5. Stronger action-rate smoothing (-0.02) to eliminate 3 Hz hardware motor jitter
+    """
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = G1_REAL_DEPLOY_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+
+        # Wider stiffness & damping DR across all 29 joints
+        self.events.actuator_pd_gains.params["asset_cfg"] = SceneEntityCfg("robot", joint_names=".*")
+        self.events.actuator_pd_gains.params["stiffness_distribution_params"] = (0.80, 1.20)
+        self.events.actuator_pd_gains.params["damping_distribution_params"] = (0.80, 1.20)
+
+        # Realistic positive joint dry friction on legs/ankles
+        self.events.joint_friction.params["friction_distribution_params"] = (0.0, 0.06)
+
+        # Dex3-1 dexterous hands payload on wrist tips (+0.45..0.90 kg each)
+        self.events.add_dex3_hand_mass = EventTerm(
+            func=mdp.randomize_rigid_body_mass,
+            mode="startup",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names=".*_wrist_yaw_link"),
+                "mass_distribution_params": (0.45, 0.90),
+                "operation": "add",
+            },
+        )
+        # Head Mid-360 + PC2 torso payload (+0.50..1.50 kg)
+        self.events.add_torso_payload = EventTerm(
+            func=mdp.randomize_rigid_body_mass,
+            mode="startup",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names="torso_link"),
+                "mass_distribution_params": (0.50, 1.50),
+                "operation": "add",
+            },
+        )
+
+        # Slightly stronger action-rate regularization for smooth real-robot joint commands
+        self.rewards.action_rate_l2.weight = -0.02
+
+
+@configclass
+class FpmG1RealDeployEnvCfg_PLAY(FpmEnvCfg_PLAY):
+    """Play/evaluation counterpart for FpmG1RealDeployEnvCfg (keeps 0..40 ms delay, 1.5x waist kp & Dex3-1 payload)."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = G1_REAL_DEPLOY_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+        self.events.add_dex3_hand_mass = EventTerm(
+            func=mdp.randomize_rigid_body_mass,
+            mode="startup",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names=".*_wrist_yaw_link"),
+                "mass_distribution_params": (0.65, 0.65),
+                "operation": "add",
+            },
+        )
+        self.events.add_torso_payload = EventTerm(
+            func=mdp.randomize_rigid_body_mass,
+            mode="startup",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names="torso_link"),
+                "mass_distribution_params": (1.0, 1.0),
+                "operation": "add",
+            },
         )
