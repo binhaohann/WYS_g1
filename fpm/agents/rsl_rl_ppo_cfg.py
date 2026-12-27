@@ -13,7 +13,7 @@ from ..mdp.symmetry import g1_symmetry_augmentation
 class FpmPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
     max_iterations = 40000
-    save_interval = 5000
+    save_interval = 1000
     experiment_name = "g1_fpm"
     policy = RslRlPpoActorCriticCfg(
         init_noise_std=1.0,
