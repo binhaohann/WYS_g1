@@ -47,11 +47,21 @@ class FootPredictionSupervisor:
         self.model_ready = self.model_path is not None
         self.warm_started = self.model_ready
 
+        # Keep foot_model_<iter>.pt numbering aligned with model_<iter>.pt on --resume.
+        resume_iter = getattr(env.cfg, "resume_iter", None)
+        if resume_iter is not None:
+            self.iter_offset = int(resume_iter)
+        elif self.warm_started and self.model_path:
+            m = _MODEL_PATTERN.match(os.path.basename(self.model_path))
+            self.iter_offset = int(m.group(1)) if m else 0
+        else:
+            self.iter_offset = 0
+
         self.step_count = 0
         self.last_sim_step = -1
         self.buffers = None
         print(
-            f"[FPM] log dir {self.log_dir}, model {self.model_path}, "
+            f"[FPM] log dir {self.log_dir}, model {self.model_path}, iter_offset {self.iter_offset}, "
             f"bootstrap {self.bootstrap_steps} steps, record {self.record_steps} steps every {self.refit_steps}"
         )
 
@@ -65,7 +75,7 @@ class FootPredictionSupervisor:
         phase = (self.step_count - self.bootstrap_steps) % self.refit_steps
         if phase < self.record_steps:
             if self.buffers is None:
-                print(f"[FPM] recording at iteration {self.step_count // self.num_steps_per_iter}")
+                print(f"[FPM] recording at iteration {self.iter_offset + self.step_count // self.num_steps_per_iter}")
                 self.buffers = {"system_state": [], "system_contact": [], "system_pose": []}
             self._record(env)
         elif phase == self.record_steps and self.buffers is not None:
@@ -81,7 +91,7 @@ class FootPredictionSupervisor:
     def _refit(self):
         hist = {name: torch.stack(buf, dim=1) for name, buf in self.buffers.items()}
         self.buffers = None
-        iteration = self.step_count // self.num_steps_per_iter
+        iteration = self.iter_offset + self.step_count // self.num_steps_per_iter
         save_path = os.path.join(self.log_dir, f"foot_model_{iteration}.pt")
         print(f"[FPM] refitting on {hist['system_state'].shape[:2]} (envs, steps)")
         fit_foot_predictor(

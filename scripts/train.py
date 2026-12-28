@@ -57,7 +57,11 @@ def main(env_cfg, agent_cfg):
     os.makedirs(log_dir, exist_ok=True)
     env_cfg.log_dir = log_dir
     if args_cli.resume:
+        import re
         env_cfg.load_run_dir = os.path.dirname(os.path.abspath(args_cli.resume))
+        m = re.match(r"^model_(\d+)\.pt$", os.path.basename(args_cli.resume))
+        if m:
+            env_cfg.resume_iter = int(m.group(1))
     print(f"[INFO] Logging to {log_dir}")
 
     env = FiniteRslRlVecEnvWrapper(gym.make(args_cli.task, cfg=env_cfg), clip_actions=agent_cfg.clip_actions)
