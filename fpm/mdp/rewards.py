@@ -8,6 +8,7 @@ from isaaclab.managers import SceneEntityCfg
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
+    from isaaclab.sensors import ContactSensor
 
 
 def stand_still_nominal_pose(
@@ -40,3 +41,18 @@ def upright_posture(
     lowest_foot_z = asset.data.body_pos_w[:, asset_cfg.body_ids, 2].min(dim=1).values
     deficit = (target_height - (asset.data.root_pos_w[:, 2] - lowest_foot_z)).clamp(min=0.0)
     return torch.exp(-torch.square(deficit) / std**2)
+
+
+def feet_stumble(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    ratio: float = 2.5,
+    min_force: float = 5.0,
+) -> torch.Tensor:
+    """Penalize feet hitting vertical surfaces (e.g. stair risers) where horizontal force dominates vertical force."""
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    forces = contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids]
+    horiz = torch.norm(forces[..., :2], dim=-1)
+    vert = torch.abs(forces[..., 2])
+    stumble = (horiz > min_force) & (horiz > ratio * vert)
+    return stumble.any(dim=1).any(dim=1).float()

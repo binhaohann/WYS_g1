@@ -453,7 +453,10 @@ class FpmG1RealDeployEnvCfg(FpmEnvCfg):
       2. Waist roll/pitch nominal kp raised 1.5x (3.0 * STIFFNESS_5020, damping unchanged)
       3. Wider PD gain DR (0.80..1.20 on all joints) + realistic positive dry joint friction (0.0..0.06)
       4. Dex3-1 dexterous hand wrist payload (+0.45..0.90 kg/hand) & head Mid-360/PC2 torso payload (+0.5..1.5 kg)
+         with forward-biased torso CoM DR (-0.03..+0.08 m)
       5. Stronger action-rate smoothing (-0.02) to eliminate 3 Hz hardware motor jitter
+      6. Stair-edge stumble penalty (feet_stumble, weight=-1.5) + wider foothold scan XY drift (±8 cm)
+         + relaxed stand_still weight (1.2) to eliminate the 0.3..0.4 m/s low-speed walking deadzone
     """
 
     def __post_init__(self):
@@ -467,6 +470,9 @@ class FpmG1RealDeployEnvCfg(FpmEnvCfg):
 
         # Realistic positive joint dry friction on legs/ankles
         self.events.joint_friction.params["friction_distribution_params"] = (0.0, 0.06)
+
+        # Forward-biased torso CoM DR to cover Mid-360 + Dex3-1 forward lean
+        self.events.base_com.params["com_range"]["x"] = (-0.03, 0.08)
 
         # Dex3-1 dexterous hands payload on wrist tips (+0.45..0.90 kg each)
         self.events.add_dex3_hand_mass = EventTerm(
@@ -489,8 +495,21 @@ class FpmG1RealDeployEnvCfg(FpmEnvCfg):
             },
         )
 
+        # Wider foothold elevation-patch XY drift (±8 cm) for real localization / grid quantization margin
+        self.observations.policy.foothold_scan.params["xy_drift_range"] = (-0.08, 0.08)
+
         # Slightly stronger action-rate regularization for smooth real-robot joint commands
         self.rewards.action_rate_l2.weight = -0.02
+
+        # Penalize kicking vertical stair risers (ankle links are excluded from undesired_contacts)
+        self.rewards.feet_stumble = RewTerm(
+            func=mdp.feet_stumble,
+            weight=-1.5,
+            params={"sensor_cfg": FEET_CONTACT, "ratio": 2.5, "min_force": 5.0},
+        )
+
+        # Relax stand_still weight from 2.5 -> 1.2 so low-speed commands (0.3..0.4 m/s) step smoothly
+        self.rewards.stand_still.weight = 1.2
 
 
 @configclass
